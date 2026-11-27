@@ -21,7 +21,7 @@
 <p id="note" role="status"></p>
 <form id="login" hidden><h2>Connect to Aurral</h2><label>Aurral server URL<input id="serverUrl" type="url" placeholder="https://music.example.com" required></label><label>Username<input id="user" autocomplete="username" required></label><label>Password<input id="pass" type="password" autocomplete="current-password" required></label><label><input style="width:auto" type="checkbox" id="remember" checked> Remember this connection on this browser</label><button>Sign in</button></form>
 <main id="app" hidden><button class="secondary" id="logout" style="float:right;margin:.5rem">Sign out</button>
-<section class="device"><div><h2 id="device">Waiting for USB</h2><select id="cards" aria-label="Connected card" hidden></select><p id="capacity"></p><details id="deviceHistory"><summary>Sync history</summary><p id="history"></p></details></div><div><p id="scanned"></p><button class="secondary" id="scan">Scan and match existing music</button></div></section>
+<section class="device"><div><h2 id="device">Waiting for USB</h2><select id="cards" aria-label="Connected card" hidden></select><p id="capacity"></p><details id="deviceHistory"><summary>Sync history</summary><p id="history"></p></details></div><div><p id="scanned"></p><div id="localConnect" hidden><p>Plug the Disc into your NAS, or select its mounted card on this computer.</p><button id="pickDisc" type="button">Connect USB Disc on this computer</button><small id="pickerHelp"></small></div><button id="releaseDisc" class="secondary" hidden>Disconnect local Disc</button><button class="secondary" id="scan">Scan and match existing music</button></div></section>
 <div class="workspace"><section><nav class="tabs" aria-label="Browse"><button id="tabLibrary" aria-pressed="true">Aurral library</button><button id="tabCard" aria-pressed="false">SD card files</button></nav>
 <div id="libraryPane"><h2>Record library</h2>
 <div class="row"><select id="kind" aria-label="Collection type"><option value="album">Albums</option><option value="playlist">Playlists</option></select><label id="artistLabel" for="artist">Filter by artist</label><select id="artist" aria-label="Filter by artist"><option value="">All artists</option></select></div><div class="row"><input id="q" type="search" placeholder="Search titles or artists" aria-label="Search library"><button class="secondary" id="refresh">Reload library</button></div><fieldset id="shelfFilter"><legend>Show albums</legend><label><input type="radio" name="shelf" value="all" checked> All albums</label><label><input type="radio" name="shelf" value="owned"> Already on Disc</label><label><input type="radio" name="shelf" value="missing"> To collect</label></fieldset><div id="artistPanel" hidden><div><h3 id="artistName"></h3><small id="artistMeta" role="status"></small></div><button id="addArtist">Queue entire artist</button></div><div id="items"></div><a class="queueLink" href="#queue" hidden id="queueLink">View queue</a></div>
@@ -29,8 +29,10 @@
 <aside><section id="queue" tabindex="-1"><h2>Sync queue</h2><p id="count"></p><div id="selection"></div><p id="difftext"></p><div class="row"><button id="diff">Review changes</button><button id="sync">Copy to SD card</button><button class="secondary" id="show" hidden>View track list</button></div><div id="tracks"></div></section>
 <section id="activity"><h2>Transfer activity</h2><p id="phase"></p><progress id="meter" hidden></progress><p class="stats" id="rate"></p><small id="detail"></small></section></aside></div>
 </main>
+<script src="/local-disc.js"></script>
 <script>
 const el=id=>document.getElementById(id);
+let localDisc=null,openingDisc=false,localMessage='',restoreAttempted=false;
 let library=[],selected=new Set(),state={cards:[]},current='',connected=false,deadline=0;
 function message(text,error=false){el('note').textContent=text;el('note').classList.toggle('error',error)}
 async function api(path,data){
@@ -155,8 +157,14 @@ async function selectArtist(){
 el('addArtist').onclick=()=>editQueue(artistAlbums().map(x=>x.key));
 function renderStatus(){
  const c=state.cards.find(x=>x.id===current),p=c?.plan;
- el('device').textContent=c?'Snowsky Disc connected':'Waiting for USB';
- el('capacity').textContent=c?'USB storage · '+c.id+' · '+bytes(c.free)+' free of '+bytes(c.capacity):'';
+ const local=c?.local,canPick=window.isSecureContext&&typeof window.showDirectoryPicker==='function';
+ el('localConnect').hidden=!!c;
+ el('pickDisc').disabled=!canPick||openingDisc;
+ el('pickerHelp').textContent=!window.isSecureContext?'Open this app over HTTPS to connect a local USB card.':!canPick?'Use desktop Chrome or Edge for local USB access.':'Select the mounted Disc in the folder picker and allow read/write access.';
+ el('releaseDisc').hidden=!local;el('releaseDisc').disabled=!!localDisc?.busy;
+ el('scan').hidden=!c||local;
+ el('device').textContent=local?'Disc connected to this computer':c?'Snowsky Disc connected':'Waiting for USB';
+ el('capacity').textContent=local?localDisc.root.name+' · Browser USB connection':c?'USB storage · '+c.id+' · '+bytes(c.free)+' free of '+bytes(c.capacity):'';
  const job=state.job||{},active=state.busy&&job.card===current&&!job.finished,finished=job.finished&&job.card===current;
  el('phase').textContent=active?[job.phase,job.title].filter(Boolean).join(' · '):finished?job.message:(state.busy?'Another operation is running':'Ready for a transfer');
  const meter=el('meter');meter.hidden=!active;
@@ -165,7 +173,7 @@ function renderStatus(){
  el('rate').textContent=active||finished?(rate/1e6).toFixed(2)+' MB/s average':'';
  el('detail').textContent=active||finished?[job.index?'Track '+job.index+(job.count?' of '+job.count:''):'',bytes(bw||0)+(job.target?' / '+bytes(job.target):'')+(job.action==='sync'?' written':' read'), Math.floor(job.seconds||0)+' s elapsed',active&&job.target&&rate&&job.target>job.written?'~'+Math.ceil((job.target-job.written)/rate)+' s left':''].filter(Boolean).join(' · '):'New tracks go in Music / Artist / Album.';
 
- el('history').textContent=c?(c.last?'Last sync · '+new Date(c.last.date).toLocaleString()+' · '+c.last.groups.map(x=>x.name).join(', '):'First connection · No completed sync recorded.'):'Plug the Disc into the sync host in USB storage mode.';
+ el('history').textContent=c?(c.last?'Last sync · '+new Date(c.last.date).toLocaleString()+' · '+c.last.groups.map(x=>x.name).join(', '):'First connection · No completed sync recorded.'):'Plug the Disc into your NAS in USB storage mode, or connect it to this computer.';
  el('deviceHistory').hidden=!c?.last;
  el('scanned').textContent=c?.scan?'Last scan · '+c.scan.matched+' of '+c.scan.count+' card tracks matched Aurral.':'';
  el('queueLink').hidden=!selected.size;el('queueLink').textContent='View queue ('+selected.size+')';
@@ -185,9 +193,22 @@ function choose(id){
  renderQueue();renderList();renderStatus()
 }
 async function poll(){
- const previousOwned=JSON.stringify(state.cards.find(c=>c.id===current)?.owned);state=await api('status');if(previousOwned!==JSON.stringify(state.cards.find(c=>c.id===current)?.owned))renderList();const cards=el('cards');cards.replaceChildren(...state.cards.map(c=>new Option(c.id,c.id)));cards.hidden=state.cards.length<2;
+ const previousOwned=JSON.stringify(state.cards.find(c=>c.id===current)?.owned);state=await api('status');
+ if(localDisc){
+  if(!localDisc.busy){
+   try{await localDisc.root.keys().next()}catch(e){localDisc=null;localMessage='Local Disc disconnected.'}
+  }
+  if(localDisc){
+   state.cards.unshift(localDisc.card());
+   if(current===localDisc.id||!current){
+    if(localDisc.busy)localDisc.job.seconds=(performance.now()-localDisc.started)/1000;
+    state.job=localDisc.job;state.busy=localDisc.busy
+   }
+  }
+ }
+ if(previousOwned!==JSON.stringify(state.cards.find(c=>c.id===current)?.owned))renderList();const cards=el('cards');cards.replaceChildren(...state.cards.map(c=>new Option(c.id,c.id)));cards.hidden=state.cards.length<2;
  const next=state.cards.find(c=>c.id===current)?.id||state.cards[0]?.id||'';if(next!==current||!connected&&state.user)choose(next);
- cards.value=next;if(Date.now()>deadline)message(state.job.error||state.job.message||'',!!state.job.error);renderStatus()
+ cards.value=next;if(Date.now()>deadline)message(state.job.error||state.job.message||localMessage||'',!!state.job.error);renderStatus()
 }
 function bytes(n){const units=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(i?1:0)+' '+units[i]}
 async function load(){
@@ -200,7 +221,7 @@ let directory='',listing=0;
 async function browse(){
  const id=++listing,items=el('entries');items.replaceChildren();el('directory').textContent='/'+directory;el('up').disabled=!directory;
  if(!current){items.textContent='Connect a card to browse its files.';return}
- items.textContent='Reading folder…';const files=await api('files?'+new URLSearchParams({card:current,dir:directory}));if(id!==listing)return;
+ items.textContent='Reading folder…';const files=current===localDisc?.id?await localDisc.entries(directory):await api('files?'+new URLSearchParams({card:current,dir:directory}));if(id!==listing)return;
  items.replaceChildren(...files.map(f=>{const row=document.createElement('div'),name=document.createElement(f.folder?'button':'span'),meta=document.createElement('small');
  row.className='entry';name.textContent=f.name+(f.folder?'/':'');meta.textContent=f.folder?'Folder':bytes(f.size);
  if(f.folder)name.onclick=()=>{directory=[directory,f.name].filter(Boolean).join('/');browse().catch(showError)};row.append(name,meta);return row}));
@@ -209,15 +230,71 @@ async function browse(){
 function tab(card){el('browser').hidden=!card;el('libraryPane').hidden=card;el('tabCard').setAttribute('aria-pressed',card);el('tabLibrary').setAttribute('aria-pressed',!card);if(card)browse().catch(showError)}
 el('tabLibrary').onclick=()=>tab(false);el('tabCard').onclick=()=>tab(true);el('up').onclick=()=>{directory=directory.split('/').slice(0,-1).join('/');browse().catch(showError)};
 el('rFiles').onclick=()=>browse().catch(showError);el('artist').onchange=()=>{el('q').value='';selectArtist()};
-async function start(){await poll();connected=true;el('login').hidden=true;el('app').hidden=false;await load()}
+async function start(){await poll();connected=true;el('login').hidden=true;el('app').hidden=false;await restoreFolder();await load()}
 function showError(e){deadline=Date.now()+7000;message(e.message,true)}
 el('login').onsubmit=async e=>{e.preventDefault();try{await api('login',{url:el('serverUrl').value,user:el('user').value,password:el('pass').value,remember:el('remember').checked});el('pass').value='';await start()}catch(e){showError(e)}};
-el('show').onclick=async()=>{try{const tracks=await api('diff/'+current);el('tracks').replaceChildren(...tracks.map(t=>{const line=document.createElement('p');line.textContent=(t.path?'Matched · ':'Copy · ')+t.title+(t.artist?' — '+t.artist:'')+(t.path?' · '+t.path:'');return line}))}catch(e){showError(e)}};
+el('show').onclick=async()=>{try{const tracks=current===localDisc?.id?[...localDisc.rows.values()].map(r=>({...r.song,path:r.path})):await api('diff/'+current);el('tracks').replaceChildren(...tracks.map(t=>{const line=document.createElement('p');line.textContent=(t.path?'Matched · ':'Copy · ')+t.title+(t.artist?' — '+t.artist:'')+(t.path?' · '+t.path:'');return line}))}catch(e){showError(e)}};
 el('cards').onchange=e=>choose(e.target.value);el('kind').onchange=()=>{el('artistLabel').hidden=el('artist').hidden=el('kind').value!=='album';el('q').value='';selectArtist()};el('q').oninput=renderList;el('refresh').onclick=()=>load().catch(showError);
 for(const op of ['scan','diff','sync'])el(op).onclick=async()=>{try{
  const plan=state.cards.find(c=>c.id===current)?.plan;
+ if(current===localDisc?.id){
+  const disc=localDisc;
+  if(disc.busy)return;
+  await navigator.locks.request('disc-sync/'+disc.id,{ifAvailable:true},async lock=>{
+   if(!lock)throw Error('This card is busy in another tab.');
+   await disc.action(op,[...selected])
+  });
+  await poll();return
+ }
  await api(op,{card:current,keys:op==='sync'?plan.groups.map(g=>g.key):[...selected]});await poll()
 }catch(e){showError(e)}};
+async function rememberFolder(save){
+ const db=await new Promise((resolve,reject)=>{
+  const req=indexedDB.open('disc-sync-folders',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('folders');
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+ try{
+  return await new Promise((resolve,reject)=>{
+   const tx=db.transaction('folders',save===undefined?'readonly':'readwrite'),store=tx.objectStore('folders');
+   const req=save===undefined?store.get(state.user):save===null?store.delete(state.user):store.put(save,state.user);
+   tx.oncomplete=()=>resolve(req.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)
+  });
+ }finally{db.close()}
+}
+let sqlLoader;
+async function attachFolder(root){
+ if(!sqlLoader)sqlLoader=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');script.src='/vendor/sql.js/sql-wasm.js';
+  script.onload=resolve;script.onerror=()=>{sqlLoader=null;reject(Error('Could not load the SQLite reader. Try again.'))};document.head.append(script)
+ });
+ await sqlLoader;
+ const server=(await api('connection')).url;
+ localDisc=await BrowserDisc.open(root,state.user,server);
+ localMessage='';await poll();choose(localDisc.id);
+}
+el('pickDisc').onclick=async()=>{
+ if(openingDisc)return;openingDisc=true;renderStatus();
+ try{
+  const root=await window.showDirectoryPicker({mode:'readwrite',id:'disc-sync'});
+  await attachFolder(root);await rememberFolder(root).catch(()=>{})
+ }catch(e){if(e.name!=='AbortError')showError(e)}
+ finally{openingDisc=false;renderStatus()}
+};
+el('releaseDisc').onclick=async()=>{
+ if(localDisc?.busy)return;localDisc=null;localMessage='';
+ await rememberFolder(null).catch(()=>{});await poll()
+};
+async function restoreFolder(){
+ if(restoreAttempted||state.cards.length||!window.showDirectoryPicker||!window.isSecureContext)return;
+ restoreAttempted=true;
+ try{
+  const handle=await rememberFolder();
+  if(handle&&await handle.queryPermission({mode:'readwrite'})==='granted'){
+   await handle.keys().next();await attachFolder(handle)
+  }
+ }catch{ /* The card may have been unplugged since the last visit. */ }
+}
 el('logout').onclick=async()=>{try{await api('logout',{});location.reload()}catch(e){showError(e)}};
 api('connection').then(config=>{el('serverUrl').value=config.url;el('serverUrl').readOnly=!!config.url}).catch(showError);
 start().catch(e=>{if(el('login').hidden)showError(e)});setInterval(()=>{if(connected)poll().catch(showError)},1000);

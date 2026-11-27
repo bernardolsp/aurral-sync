@@ -3,3 +3,7 @@
 !sync.py
 !web.py
 !index.html
+!local-disc.js
+!vendor/
+!vendor/sql.js/
+!vendor/sql.js/*

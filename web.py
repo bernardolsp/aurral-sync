@@ -276,7 +276,8 @@ def restore_manifest(root, card, user):
     with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         identity = json.loads(db.execute("SELECT data FROM manifest WHERE key='identity'").fetchone()[0])
-        if identity[:4] != [1, card, user, SERVER]:
+        if (identity[0] != 1 or identity[2:4] != [user, SERVER] or
+                (identity[1] != card and not re.fullmatch(r"browser-[0-9a-f-]{36}", identity[1]))):
             raise ValueError("Unrecognized card manifest")
         if get(card, user, "revision") == identity[4]:
             return
@@ -493,6 +494,16 @@ class Handler(BaseHTTPRequestHandler):
         return s
 
     def do_GET(self):
+        assets = {"/local-disc.js": "text/javascript", "/vendor/sql.js/sql-wasm.js": "text/javascript",
+                  "/vendor/sql.js/sql-wasm.wasm": "application/wasm"}
+        if self.path in assets:
+            data = Path(__file__).with_name("index.html").parent.joinpath(self.path[1:]).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", assets[self.path])
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path == "/api/connection":
             return self.respond({"url": SERVER})
         if urlsplit(self.path).path == "/":
@@ -509,6 +520,23 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/library":
                 return self.respond(api.catalog())
             route = urlsplit(self.path)
+            if route.path == "/api/local-audio":
+                ident = parse_qs(route.query)["id"][0]
+                with api.open("download", id=ident) as audio:
+                    mime = audio.headers.get_content_type()
+                    if not (mime.startswith("audio/") or mime in {"application/octet-stream", "application/ogg", "video/mp4", "video/x-ms-asf"}):
+                        raise ValueError("Aurral did not return an audio file")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    if audio.headers.get("Content-Length"):
+                        self.send_header("Content-Length", audio.headers["Content-Length"])
+                    self.end_headers()
+                    try:
+                        shutil.copyfileobj(audio, self.wfile, 1024 * 1024)
+                    except OSError:
+                        self.close_connection = True
+                return
             if route.path == "/api/album":
                 ident = parse_qs(route.query)["id"][0]
                 album = api.call("getAlbum", id=ident)["album"]
@@ -636,6 +664,11 @@ class Handler(BaseHTTPRequestHandler):
                 sessions.pop(key, None)
                 return self.respond({}, cookie="session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
             s = self.session()
+            if self.path == "/api/local-groups":
+                keys = data["keys"]
+                if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k.startswith(("album/", "playlist/")) for k in keys):
+                    raise ValueError("Select albums or playlists")
+                return self.respond(s["api"].groups(keys))
             action = self.path.removeprefix("/api/")
             keys = data.get("keys", [])
             if action not in {"sync", "scan", "diff"} or data["card"] not in devices():

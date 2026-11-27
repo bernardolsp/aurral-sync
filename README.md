@@ -59,3 +59,9 @@ For another library, run again with its own stable label, e.g. `--library "$HOME
 Repeat comparisons reuse source hashes while track metadata matches and card hashes while size and modification time match. Use **Scan and match existing music** for a full content check after replacing audio with identical metadata.
 
 The SD card also carries a portable SQLite manifest under `.disc-sync/`, scoped to the Aurral server and login. A successful sync or full scan atomically replaces the manifest. Reconnecting restores the last sync, fingerprints and known album membership. Disc Sync checks indexed file sizes and timestamps once per mount to populate **Already on Disc**. A full scan discovers music copied outside the app. Click a sleeve to add or remove its album from the queue. The manifest contains library metadata, with no login token or password.
+
+### Connecting a Disc to your Mac or PC
+
+With no NAS-mounted card, select **Connect USB Disc on this computer** in desktop Chrome or Edge, choose the mounted card's root, and grant read/write access. Use a trusted HTTPS origin (for example an Nginx Proxy Manager proxy host with SSL) or localhost. The folder picker uses the File System Access API for USB mass storage. Firefox and Safari users can use NAS-connected storage. Keep the tab open until the transfer finishes, then eject the volume through the operating system.
+
+Local mode supports the library queue, file browser, reviewed diffs, original audio downloads, M3Us and portable SQLite manifests. Review changes inventories the selected volume and matches selected songs by content. SQL.js 1.17.0 is bundled for offline manifest processing; its license is in `vendor/sql.js/LICENSE`. The browser remembers the directory handle when possible. **Disconnect local Disc** forgets it.
