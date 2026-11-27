@@ -1,0 +1,13 @@
+[Unit]
+Description=Disc Sync card unmount requests
+RequiresMountsFor=/mnt/disc-cards
+
+[Socket]
+ListenStream=/mnt/disc-cards/.eject.sock
+Accept=yes
+ExecStartPost=/bin/chown 1000 /mnt/disc-cards/.eject.sock
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

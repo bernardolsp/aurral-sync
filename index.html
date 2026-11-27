@@ -21,7 +21,7 @@
 <p id="note" role="status"></p>
 <form id="login" hidden><h2>Connect to Aurral</h2><label>Aurral server URL<input id="serverUrl" type="url" placeholder="https://music.example.com" required></label><label>Username<input id="user" autocomplete="username" required></label><label>Password<input id="pass" type="password" autocomplete="current-password" required></label><label><input style="width:auto" type="checkbox" id="remember" checked> Remember this connection on this browser</label><button>Sign in</button></form>
 <main id="app" hidden><button class="secondary" id="logout" style="float:right;margin:.5rem">Sign out</button>
-<section class="device"><div><h2 id="device">Waiting for USB</h2><select id="cards" aria-label="Connected card" hidden></select><p id="capacity"></p><details id="deviceHistory"><summary>Sync history</summary><p id="history"></p></details></div><div><p id="scanned"></p><div id="localConnect" hidden><p>Plug the Disc into your NAS, or select its mounted card on this computer.</p><button id="pickDisc" type="button">Connect USB Disc on this computer</button><small id="pickerHelp"></small></div><button id="releaseDisc" class="secondary" hidden>Disconnect local Disc</button><button class="secondary" id="scan">Scan and match existing music</button></div></section>
+<section class="device"><div><h2 id="device">Waiting for USB</h2><select id="cards" aria-label="Connected card" hidden></select><p id="capacity"></p><details id="deviceHistory"><summary>Sync history</summary><p id="history"></p></details></div><div><p id="scanned"></p><div id="localConnect" hidden><p>Plug the Disc into your NAS, or select its mounted card on this computer.</p><button id="pickDisc" type="button">Connect USB Disc on this computer</button><small id="pickerHelp"></small></div><button id="ejectNas" class="secondary" hidden>Safely remove</button><button id="releaseDisc" class="secondary" hidden>Disconnect local Disc</button><button class="secondary" id="scan">Scan and match existing music</button></div></section>
 <div class="workspace"><section><nav class="tabs" aria-label="Browse"><button id="tabLibrary" aria-pressed="true">Aurral library</button><button id="tabCard" aria-pressed="false">SD card files</button></nav>
 <div id="libraryPane"><h2>Record library</h2>
 <div class="row"><select id="kind" aria-label="Collection type"><option value="album">Albums</option><option value="playlist">Playlists</option></select><label id="artistLabel" for="artist">Filter by artist</label><select id="artist" aria-label="Filter by artist"><option value="">All artists</option></select></div><div class="row"><input id="q" type="search" placeholder="Search titles or artists" aria-label="Search library"><button class="secondary" id="refresh">Reload library</button></div><fieldset id="shelfFilter"><legend>Show albums</legend><label><input type="radio" name="shelf" value="all" checked> All albums</label><label><input type="radio" name="shelf" value="owned"> Already on Disc</label><label><input type="radio" name="shelf" value="missing"> To collect</label></fieldset><div id="artistPanel" hidden><div><h3 id="artistName"></h3><small id="artistMeta" role="status"></small></div><button id="addArtist">Queue entire artist</button></div><div id="items"></div><a class="queueLink" href="#queue" hidden id="queueLink">View queue</a></div>
@@ -32,7 +32,7 @@
 <script src="/local-disc.js"></script>
 <script>
 const el=id=>document.getElementById(id);
-let localDisc=null,openingDisc=false,localMessage='',restoreAttempted=false;
+let ejecting=false,localDisc=null,openingDisc=false,localMessage='',restoreAttempted=false;
 let library=[],selected=new Set(),state={cards:[]},current='',connected=false,deadline=0;
 function message(text,error=false){el('note').textContent=text;el('note').classList.toggle('error',error)}
 async function api(path,data){
@@ -161,6 +161,10 @@ function renderStatus(){
  el('localConnect').hidden=!!c;
  el('pickDisc').disabled=!canPick||openingDisc;
  el('pickerHelp').textContent=!window.isSecureContext?'Open this app over HTTPS to connect a local USB card.':!canPick?'Use desktop Chrome or Edge for local USB access.':'Select the mounted Disc in the folder picker and allow read/write access.';
+ el('ejectNas').hidden=!c||local;
+ el('ejectNas').disabled=!c?.can_eject||state.busy||ejecting;
+ el('ejectNas').title=c?.can_eject?'Flush and unmount this card on the NAS':'Install the NAS unmount helper to enable safe removal';
+ el('ejectNas').textContent=ejecting?'Unmounting…':'Safely remove';
  el('releaseDisc').hidden=!local;el('releaseDisc').disabled=!!localDisc?.busy;
  el('scan').hidden=!c||local;
  el('device').textContent=local?'Disc connected to this computer':c?'Snowsky Disc connected':'Waiting for USB';
@@ -280,6 +284,12 @@ el('pickDisc').onclick=async()=>{
   await attachFolder(root);await rememberFolder(root).catch(()=>{})
  }catch(e){if(e.name!=='AbortError')showError(e)}
  finally{openingDisc=false;renderStatus()}
+};
+el('ejectNas').onclick=async()=>{
+ if(ejecting||!current||current===localDisc?.id)return;
+ ejecting=true;renderStatus();
+ try{const result=await api('eject',{card:current});await poll();message(result.message)}
+ catch(e){showError(e)}finally{ejecting=false;renderStatus()}
 };
 el('releaseDisc').onclick=async()=>{
  if(localDisc?.busy)return;localDisc=null;localMessage='';

@@ -1,0 +1,45 @@
+#!/usr/bin/python3
+"""One request on a UID-restricted systemd socket, in the host mount namespace."""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL).strip()
+
+
+def unmount():
+    card, device = sys.stdin.buffer.readline(128).decode("ascii").split()
+    if not re.fullmatch(r"[A-Fa-f0-9-]{1,64}", card) or not re.fullmatch(r"[0-9]+:[0-9]+", device):
+        raise ValueError("Invalid card identifier")
+    target = Path("/mnt/disc-cards") / card
+    def verify():
+        if target.is_symlink() or not target.is_mount():
+            raise ValueError("Card is no longer mounted")
+        info = output("findmnt", "-rn", "--mountpoint", target, "-o", "UUID,FSTYPE,MAJ:MIN").split()
+        if len(info) != 3 or info[0] != card or info[1] not in {"exfat", "vfat"} or info[2] != device:
+            raise ValueError("The mounted device changed. Select the card again.")
+    verify()
+    block = Path("/dev/block") / device
+    parent = output("lsblk", "-dno", "PKNAME", block)
+    family = set(output("lsblk", "-nr", "-o", "MAJ:MIN", Path("/dev") / parent if parent else block).split())
+    subprocess.run(["sync", "-f", target], check=True)
+    verify()
+    result = subprocess.run(["umount", "--", target], capture_output=True)
+    if result.returncode or target.is_mount():
+        raise ValueError("Unmount failed. Close files using the card and try again.")
+    mounted = set(output("findmnt", "-rno", "MAJ:MIN").split())
+    if family & mounted:
+        return "Card unmounted. Another volume on this disk is mounted. Keep the disk connected."
+    return "Card " + card + " is safe to unplug."
+
+
+try:
+    reply = {"message": unmount()}
+except (ValueError, OSError, subprocess.SubprocessError) as error:
+    reply = {"error": str(error)}
+print(json.dumps(reply), flush=True)

@@ -5,7 +5,7 @@ Sync albums and M3U playlists from Aurral to a Snowsky Disc over USB. The web ap
 1. Sign in with your Aurral account. Aurral supplies its own albums, playlists and original audio through its OpenSubsonic endpoint. Choose **Remember this connection** to store a derived Aurral credential in the host SQLite database and keep this browser signed in for up to 180 days. **Sign out** revokes the saved login. Use the LAN endpoint on a trusted network or put it behind HTTPS.
 2. Choose the card if several are connected. Returning cards show the last completed sync and its collections. **Scan and match card** hashes existing audio, searches Aurral by size, and compares SHA-256 content, including tracks stored under other names. Allow time for the first scan. Matching candidates requires reading original audio over the LAN.
 3. Select albums and playlists, then **Review changes**. **View track list** shows what will be copied and where existing tracks matched. The selection and diff survive a container restart. Select **Copy to SD card** to apply that saved selection. New audio is organized in `Music/Artist/Album/`. The activity panel updates every second with the current phase, title, average throughput, bytes, and estimated time remaining. Open **SD card files** to navigate folders and inspect names and sizes. Shared tracks are reused and each collection gets an ordered root-level UTF-8 M3U. Deselecting a collection leaves existing files on the card.
-4. Wait for **Sync complete**. For clean removal, unmount on the Linux host with `umount /mnt/disc-cards/<UUID>` before unplugging. Refresh the player's music index and import the M3U.
+4. Wait for **Sync complete**. For NAS storage, click **Safely remove** and wait for **safe to unplug**. If the card is busy, close any open files and retry. Refresh the player's music index and import the M3U.
 
 ## Deployment
 
@@ -14,14 +14,16 @@ On a Linux host with Docker Compose, systemd and udev, install the USB mount hel
 ```sh
 sudo install -m 0644 host/91-disc-sync.rules /etc/udev/rules.d/
 sudo install -m 0644 host/disc-card@.service /etc/systemd/system/
-sudo install -m 0755 host/disc-card-mount /usr/local/sbin/
+sudo install -m 0644 host/disc-eject.socket host/disc-eject@.service /etc/systemd/system/
+sudo install -m 0755 host/disc-card-mount host/disc-card-eject /usr/local/sbin/
 sudo install -d /mnt/disc-cards
 sudo install -d -o 1000 -g 1000 -m 0700 state
 sudo systemctl daemon-reload
+sudo systemctl enable --now disc-eject.socket
 sudo udevadm control --reload
 ```
 
-Run `docker compose up -d --build` and open `http://localhost:8787`. On first login enter the Aurral server URL reachable from the container, your username, and password. A successful login saves the server URL for this installation. You can also preconfigure the server with `SUBSONIC_URL`. To allow trusted LAN clients, set `DISC_BIND_IP` to the host's LAN address. The included mount helper and container use UID/GID 1000. Connect the Disc in USB mass storage mode after installing the rule. The mount parent must support shared propagation for hot-plug events.
+Run `docker compose up -d --build` and open `http://localhost:8787`. On first login enter the Aurral server URL reachable from the container, your username, and password. A successful login saves the server URL for this installation. You can also preconfigure the server with `SUBSONIC_URL`. To allow trusted LAN clients, set `DISC_BIND_IP` to the host's LAN address. The mount helper and container use UID/GID 1000. The optional safe-removal helper uses Python 3 and a UID-restricted socket in the mounted parent directory. If using a different UID, adjust the socket chown command to the UID as mapped on the NAS. Connect the Disc in USB mass storage mode after installing the rule. The mount parent must support shared propagation for hot-plug events.
 
 ## Standalone filesystem CLI
 

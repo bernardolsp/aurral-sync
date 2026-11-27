@@ -1,0 +1,9 @@
+[Unit]
+Description=Safely unmount a Disc Sync card
+
+[Service]
+ExecStart=/usr/local/sbin/disc-card-eject
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes

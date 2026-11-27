@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -384,6 +385,24 @@ def summary(plan):
                 matched=sum(bool(s["path"]) for s in plan["songs"].values()), total=len(plan["songs"]))
 
 
+def eject_card(card):
+    mount = devices().get(card)
+    if mount is None:
+        raise ValueError("Card is no longer mounted")
+    device = mount.stat().st_dev
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.connect(str(CARDS / ".eject.sock"))
+        client.sendall(f"{card} {os.major(device)}:{os.minor(device)}\n".encode())
+        client.shutdown(socket.SHUT_WR)
+        with client.makefile("rb") as stream:
+            result = json.loads(stream.readline(4096))
+    if "error" in result:
+        raise ValueError(result["error"])
+    if card in devices():
+        raise ValueError("The card is still visible as mounted. Keep it connected.")
+    return result["message"]
+
+
 def run(session, action, card, keys):
     api = session["api"]
     user = api.user
@@ -609,7 +628,7 @@ class Handler(BaseHTTPRequestHandler):
                     owned = views.get(card, (None, {}))[1]
                 plan = get(card, api.user, "plan")
                 capacity = shutil.disk_usage(CARDS / card)
-                cards.append(dict(id=card, owned=owned, capacity=capacity.total, free=capacity.free, scan=get(card, api.user, "scan"),
+                cards.append(dict(id=card, can_eject=(CARDS / ".eject.sock").is_socket(), owned=owned, capacity=capacity.total, free=capacity.free, scan=get(card, api.user, "scan"),
                                   last=get(card, api.user, "last"), plan=summary(plan) if plan else None))
             job = s["job"].copy()
             if "start" in job and not job.get("finished"):
@@ -670,6 +689,19 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Select albums or playlists")
                 return self.respond(s["api"].groups(keys))
             action = self.path.removeprefix("/api/")
+            if action == "eject":
+                if not work.acquire(blocking=False):
+                    return self.respond({"error": "Wait for the current card operation to finish."}, 409)
+                try:
+                    s["job"] = {"message": "Flushing writes and unmounting the card…"}
+                    message = eject_card(data["card"])
+                    s["job"] = {"message": message}
+                    return self.respond(s["job"])
+                except Exception as error:
+                    s["job"] = {"error": str(error)}
+                    raise
+                finally:
+                    work.release()
             keys = data.get("keys", [])
             if action not in {"sync", "scan", "diff"} or data["card"] not in devices():
                 raise ValueError("Choose a connected card")
