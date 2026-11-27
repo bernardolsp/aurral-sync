@@ -1,0 +1,28 @@
+name: disc-sync
+services:
+  disc-sync:
+    build: .
+    restart: unless-stopped
+    init: true
+    user: "${SYNC_UID:-1000}:${SYNC_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    environment:
+      SUBSONIC_URL: "${SUBSONIC_URL:-}"
+      PYTHONDONTWRITEBYTECODE: "1"
+    ports:
+      - "${DISC_BIND_IP:-127.0.0.1}:8787:8787"
+    volumes:
+      - type: bind
+        source: ${CARDS_PATH:-/mnt/disc-cards}
+        target: /cards
+        bind:
+          propagation: rslave
+          create_host_path: false
+      - type: bind
+        source: ${STATE_PATH:-./state}
+        target: /state
+        bind:
+          create_host_path: false

@@ -1,0 +1,7 @@
+[Unit]
+Description=Mount USB music card %I for Disc Sync
+BindsTo=dev-%i.device
+After=dev-%i.device
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/disc-card-mount /dev/%I

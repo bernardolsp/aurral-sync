@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+dev=$1
+uuid=$(blkid -s UUID -o value "$dev")
+case "$uuid" in ''|*[!0-9a-fA-F-]*) exit 1;; esac
+case "$(blkid -s TYPE -o value "$dev")" in exfat|vfat) ;; *) exit 1;; esac
+if findmnt -rn -S "$dev" >/dev/null; then exit 0; fi
+exec systemd-mount --no-block --collect --bind-device --automount=no \
+    -o nosuid,nodev,noexec,uid=1000,gid=1000,umask=0027 "$dev" "/mnt/disc-cards/$uuid"
